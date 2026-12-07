@@ -1,8 +1,9 @@
 /**
- * Web Push Proxy - Cloudflare Worker
- * @license The MIT License (MIT) - [https://github.com/subversivo58/subversivo58.github.io/blob/main/LICENSE]
- * @copyright Copyright (c) 2010-2026 Lauro Moraes - [https://github.com/subversivo58]
- * @version 0.1.0 [development stage] - [https://github.com/subversivo58/subversivo58.github.io/blob/main/VERSIONING.md]
+ * @file ClaudflareWorkersWebpush.js
+ * @description Cloudflare Worker providing an origin-restricted Web Push proxy, GitHub OAuth validation, and EdDSA JWT creation and renewal endpoints.
+ * @license The MIT License (MIT) - [https://github.com/subversivo58/webpush-proxy/blob/main/LICENSE]
+ * @copyright Copyright (c) 2026 Lauro Moraes - [https://github.com/subversivo58]
+ * @version 0.1.0 [development stage] - [https://github.com/subversivo58/webpush-proxy/blob/main/VERSIONING.md]
  */
 
 import { JWToken } from "./JWToken.mjs";
@@ -33,7 +34,19 @@ const JWT_KID_PATTERN = /^[a-f0-9]{32}$/i;
 // HANDLER PRINCIPAL
 // ============================================================
 
+/**
+ * Cloudflare Worker entry point.
+ * Validates the request origin and method, dispatches JWT routes, and proxies
+ * permitted HTTPS POST requests to the configured upstream hosts.
+ * @type {{fetch: (request: Request, env: Object) => Promise<Response>}}
+ */
 export default {
+  /**
+   * Handles an incoming Worker request.
+   * @param {Request} request Incoming HTTP request.
+   * @param {Object} env Worker environment bindings and secrets.
+   * @returns {Promise<Response>} CORS-enabled response from this Worker or its upstream.
+   */
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const url = new URL(request.url);
@@ -250,6 +263,14 @@ export default {
 // JWT - CRIAÇÃO
 // ============================================================
 
+/**
+ * Authenticates the GitHub OAuth access token and issues a signed EdDSA JWT.
+ * Expects JSON properties kid and aud, with optional expiresIn ("8h", "6m", or "1y").
+ * Reads the private key from the Worker secret named K_<kid>.
+ * @param {Request} request Request to POST /jwt/create.
+ * @param {Object} env Worker environment containing K_<kid> secrets.
+ * @returns {Promise<Response>} JSON response containing token, or an error and HTTP status.
+ */
 async function handleJWTCreate(request, env) {
   try {
     // 1) Valida OAuth GitHub
@@ -386,6 +407,15 @@ async function handleJWTCreate(request, env) {
 // JWT - RENOVAÇÃO
 // ============================================================
 
+/**
+ * Authenticates GitHub OAuth and renews a JWT after validating its claims,
+ * key-pair correspondence, and original signature. Expiration is the only
+ * temporal restriction intentionally excluded when validating the original token.
+ * @param {Request} request Request to POST /jwt/refresh; requires Bearer JWT,
+ * X-JWT-Public-Key, and a JSON request body.
+ * @param {Object} env Worker environment containing the matching K_<kid> secret.
+ * @returns {Promise<Response>} JSON response containing the replacement token or an error.
+ */
 async function handleJWTRefresh(request, env) {
   try {
     // 1) Valida OAuth GitHub
@@ -614,6 +644,18 @@ async function handleJWTRefresh(request, env) {
 // JWT - VERIFICAÇÃO DA ASSINATURA ORIGINAL
 // ============================================================
 
+/**
+ * Verifies the original JWT's structure, header, required claims, temporal
+ * validity (except exp), and Ed25519 signature.
+ * @param {Object} options Verification parameters.
+ * @param {string} options.token Original compact JWT.
+ * @param {CryptoKey} options.publicKey Imported Ed25519 public key.
+ * @param {string} options.expectedKid Required key identifier.
+ * @param {string} options.expectedIssuer Required issuer claim.
+ * @param {string} options.expectedSubject Required subject claim.
+ * @returns {Promise<boolean>} True when the signature and non-expiration checks pass.
+ * @throws {Error} If structure, header, claims, timing, or signature is invalid.
+ */
 async function verifyOriginalTokenSignature({
   token,
   publicKey,
@@ -710,6 +752,11 @@ async function verifyOriginalTokenSignature({
 // OAUTH - VALIDAÇÃO DO TOKEN GITHUB
 // ============================================================
 
+/**
+ * Validates the OAuth access token against the GitHub user API.
+ * @param {Request} request Request carrying X-GitHub-Access-Token.
+ * @returns {Promise<Response|null>} An error response on failure, otherwise null.
+ */
 async function validateGitHubToken(request) {
   const accessToken =
     request.headers.get("X-GitHub-Access-Token");
@@ -793,6 +840,17 @@ async function validateGitHubToken(request) {
 // UTILITÁRIOS - IMPORTAÇÃO DE CHAVES PEM
 // ============================================================
 
+/**
+ * Converts a PEM-encoded public or private key and imports it through JWToken.
+ * @param {Object} options Import parameters.
+ * @param {JWToken} options.jwt JWT manager receiving the imported key.
+ * @param {string} options.keyId Identifier under which the key is stored.
+ * @param {"public"|"private"} options.type Key type.
+ * @param {string} options.pem PEM-encoded key.
+ * @param {"pkcs8"|"spki"} options.format DER key format expected by Web Crypto.
+ * @returns {Promise<CryptoKey>} Imported, non-extractable key.
+ * @throws {Error} If the PEM is malformed or Web Crypto cannot import the key.
+ */
 async function importPEMKey({
   jwt,
   keyId,
@@ -816,6 +874,13 @@ async function importPEMKey({
   });
 }
 
+/**
+ * Extracts and validates the Base64 body of a PEM block and converts it to Base64URL.
+ * @param {string} pem PEM-encoded key.
+ * @param {string} label PEM label, such as PRIVATE KEY or PUBLIC KEY.
+ * @returns {string} Base64URL-encoded DER key bytes.
+ * @throws {Error} If the PEM block or its Base64 content is invalid.
+ */
 function pemToBase64Url(pem, label) {
   if (
     typeof pem !== "string" ||
@@ -866,6 +931,13 @@ function pemToBase64Url(pem, label) {
 // UTILITÁRIOS - EXPIRAÇÃO
 // ============================================================
 
+/**
+ * Calculates a JWT expiration timestamp from a UTC date and supported duration.
+ * @param {Date} date Starting date.
+ * @param {"8h"|"6m"|"1y"} duration Supported validity period.
+ * @returns {number} Unix timestamp in seconds.
+ * @throws {Error} If duration is unsupported.
+ */
 function calculateExpiration(date, duration) {
   const expiration = new Date(date.getTime());
 
@@ -901,6 +973,12 @@ function calculateExpiration(date, duration) {
 // UTILITÁRIOS - BODY JSON
 // ============================================================
 
+/**
+ * Reads and validates a JSON request body, enforcing the configured byte limit.
+ * @param {Request} request Incoming request.
+ * @returns {Promise<{data?: Object, error: string|null, status?: number}>}
+ * Parsed object on success, or an error message and HTTP status on failure.
+ */
 async function readJSONBody(request) {
   const contentType =
     request.headers.get("content-type") || "";
@@ -980,6 +1058,13 @@ async function readJSONBody(request) {
 // UTILITÁRIOS - RESPOSTAS JSON
 // ============================================================
 
+/**
+ * Creates a JSON response with CORS, UTF-8 content type, and no-store caching.
+ * @param {Request} request Original request used to determine CORS request headers.
+ * @param {*} data JSON-serializable response body.
+ * @param {number} [status=200] HTTP status code.
+ * @returns {Response} JSON HTTP response.
+ */
 function jsonResponse(request, data, status = 200) {
   return new Response(
     JSON.stringify(data),
@@ -998,6 +1083,11 @@ function jsonResponse(request, data, status = 200) {
 // CORS
 // ============================================================
 
+/**
+ * Builds the CORS headers for the single permitted website origin.
+ * @param {Request} request Original request, including requested header names.
+ * @returns {Object<string,string>} CORS response headers.
+ */
 function corsHeaders(request) {
   const reqHeaders =
     request.headers.get("Access-Control-Request-Headers") || "*";
