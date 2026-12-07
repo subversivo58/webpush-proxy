@@ -5,10 +5,14 @@
  * @copyright Copyright (c) 2026 Lauro Moraes - [https://github.com/subversivo58]
  * @version 0.1.0 [development stage] - [https://github.com/subversivo58/webpush-proxy/blob/main/VERSIONING.md]
  */
+/** UTF-8 encoder shared by JWT JSON and signature operations. @type {TextEncoder} */
 const encoder = new TextEncoder();
+/** UTF-8 decoder shared by JWT JSON operations. @type {TextDecoder} */
 const decoder = new TextDecoder();
 
+/** Web Crypto key and signature algorithm used by this module. @constant {string} */
 const ALGORITHM = "Ed25519";
+/** JOSE algorithm identifier corresponding to Ed25519 signatures. @constant {string} */
 const JWT_ALGORITHM = "EdDSA";
 
 export class JWToken {
