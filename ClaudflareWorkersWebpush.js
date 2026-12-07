@@ -12,8 +12,10 @@ import { JWToken } from "./JWToken.mjs";
 // CONFIGURAÇÃO
 // ============================================================
 
+/** Sole browser origin permitted to call this Worker. @constant {string} */
 const ALLOWED_ORIGIN = "https://subversivo58.github.io";
 
+/** Upstream hostnames accepted by the HTTPS proxy, including their subdomains. @constant {string[]} */
 const ALLOWED_HOSTS = [
   "fcm.googleapis.com",
   "updates.push.services.mozilla.com",
@@ -22,12 +24,17 @@ const ALLOWED_HOSTS = [
   "github.com"
 ];
 
+/** Maximum accepted request-body size in bytes. @constant {number} */
 const MAX_BODY = 4096;
 
+/** Issuer claim applied to JWTs created by this Worker. @constant {string} */
 const JWT_ISSUER = "Blog Subversivo58";
+/** Subject claim applied to JWTs created by this Worker. @constant {string} */
 const JWT_SUBJECT = "https://subversivo58.github.io";
+/** Default JWT validity period when expiresIn is omitted. @constant {string} */
 const JWT_DEFAULT_DURATION = "8h";
 
+/** Validation pattern for 32-character hexadecimal JWT key identifiers. @constant {RegExp} */
 const JWT_KID_PATTERN = /^[a-f0-9]{32}$/i;
 
 // ============================================================
