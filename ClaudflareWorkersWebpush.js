@@ -27,6 +27,9 @@ const ALLOWED_HOSTS = [
 /** Maximum accepted request-body size in bytes. @constant {number} */
 const MAX_BODY = 4096;
 
+/** Maximum accepted upstream response-body size in bytes. @constant {number} */
+const MAX_RESPONSE_BODY = 128 * 1024;
+
 /** Issuer claim applied to JWTs created by this Worker. @constant {string} */
 const JWT_ISSUER = "Blog Subversivo58";
 /** Subject claim applied to JWTs created by this Worker. @constant {string} */
@@ -130,15 +133,36 @@ export default {
       });
     }
 
-    // 8) Limite inicial de tamanho do body
-    const len = parseInt(
-      request.headers.get("content-length") || "0",
-      10
+    // 8) Limite real do corpo enviado
+    const contentLength = Number(
+      request.headers.get("content-length") || 0
     );
 
-    if (len > MAX_BODY) {
+    if (
+      !Number.isFinite(contentLength) ||
+      contentLength > MAX_BODY
+    ) {
       return new Response("Payload muito grande", {
         status: 413,
+        headers: corsHeaders(request)
+      });
+    }
+
+    const requestBodyResult = await readLimitedBody(
+      request.body,
+      MAX_BODY
+    );
+
+    if (requestBodyResult.tooLarge) {
+      return new Response("Payload muito grande", {
+        status: 413,
+        headers: corsHeaders(request)
+      });
+    }
+
+    if (requestBodyResult.error) {
+      return new Response("Não foi possível ler o body", {
+        status: 400,
         headers: corsHeaders(request)
       });
     }
@@ -162,8 +186,8 @@ export default {
       }
     }
 
-    // 10) Corpo original, preservado por padrão
-    let upstreamBody = request.body;
+    // 10) Corpo limitado, preservado por padrão
+    let upstreamBody = requestBodyResult.body;
 
     // 11) Injeção temporária do Client Secret
     // Exclusivamente no endpoint de troca de token do GitHub.
@@ -199,7 +223,10 @@ export default {
         );
       }
 
-      const formBody = await request.text();
+      const formBody = new TextDecoder().decode(
+        requestBodyResult.body
+      );
+
       const params = new URLSearchParams(formBody);
 
       params.set(
@@ -238,6 +265,47 @@ export default {
         body: upstreamBody,
         signal: controller.signal
       });
+
+      // 13) Lê a resposta com limite real de 128 KiB.
+      const responseBodyResult = await readLimitedBody(
+        upstreamRes.body,
+        MAX_RESPONSE_BODY
+      );
+
+      if (responseBodyResult.tooLarge) {
+        return new Response(
+          "Resposta do upstream excede o limite de 128 KiB",
+          {
+            status: 502,
+            headers: corsHeaders(request)
+          }
+        );
+      }
+
+      if (responseBodyResult.error) {
+        return new Response(
+          "Não foi possível ler a resposta do upstream",
+          {
+            status: 502,
+            headers: corsHeaders(request)
+          }
+        );
+      }
+
+      // 14) Devolve a resposta completa + CORS.
+      const resHeaders = new Headers(corsHeaders(request));
+
+      resHeaders.set(
+        "Access-Control-Expose-Headers",
+        "Location, TTL, Urgency, Topic"
+      );
+
+      return new Response(responseBodyResult.body, {
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText,
+        headers: resHeaders
+      });
+
     } catch (err) {
       return new Response(
         `Erro no upstream: ${err.message}`,
@@ -246,23 +314,10 @@ export default {
           headers: corsHeaders(request)
         }
       );
+
     } finally {
       clearTimeout(timeout);
     }
-
-    // 13) Devolve a resposta original + CORS
-    const resHeaders = new Headers(corsHeaders(request));
-
-    resHeaders.set(
-      "Access-Control-Expose-Headers",
-      "Location, TTL, Urgency, Topic"
-    );
-
-    return new Response(upstreamRes.body, {
-      status: upstreamRes.status,
-      statusText: upstreamRes.statusText,
-      headers: resHeaders
-    });
   }
 };
 
@@ -974,6 +1029,85 @@ function calculateExpiration(date, duration) {
   return Math.floor(
     expiration.getTime() / 1000
   );
+}
+
+// ============================================================
+// UTILITÁRIOS - LEITURA DE BODY COM LIMITE
+// ============================================================
+
+/**
+ * Reads a stream while enforcing a strict byte limit and cancels it on overflow.
+ * @param {ReadableStream<Uint8Array>|null} stream Stream to read.
+ * @param {number} maxBytes Maximum permitted number of bytes.
+ * @returns {Promise<{body: Uint8Array|null, tooLarge: boolean, error: boolean}>}
+ * Bounded body bytes, or an overflow/read-error indicator.
+ */
+async function readLimitedBody(stream, maxBytes) {
+  if (!stream) {
+    return {
+      body: null,
+      tooLarge: false,
+      error: false
+    };
+  }
+
+  const reader = stream.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > maxBytes) {
+        await reader.cancel("Body size limit exceeded");
+
+        return {
+          body: null,
+          tooLarge: true,
+          error: false
+        };
+      }
+
+      chunks.push(value);
+    }
+
+    const body = new Uint8Array(totalBytes);
+    let offset = 0;
+
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    return {
+      body,
+      tooLarge: false,
+      error: false
+    };
+
+  } catch {
+    try {
+      await reader.cancel();
+    } catch {
+      // The stream may already be closed or canceled.
+    }
+
+    return {
+      body: null,
+      tooLarge: false,
+      error: true
+    };
+
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 // ============================================================
