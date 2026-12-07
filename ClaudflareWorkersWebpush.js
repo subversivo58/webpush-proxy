@@ -224,7 +224,7 @@ export default {
       }
 
       const formBody = new TextDecoder().decode(
-        requestBodyResult.body
+        requestBodyResult.body || new Uint8Array()
       );
 
       const params = new URLSearchParams(formBody);
@@ -1066,7 +1066,11 @@ async function readLimitedBody(stream, maxBytes) {
       totalBytes += value.byteLength;
 
       if (totalBytes > maxBytes) {
-        await reader.cancel("Body size limit exceeded");
+        try {
+          await reader.cancel("Body size limit exceeded");
+        } catch {
+          // The upstream may already have closed the stream.
+        }
 
         return {
           body: null,
